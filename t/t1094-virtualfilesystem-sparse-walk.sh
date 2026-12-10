@@ -285,7 +285,50 @@ test_expect_success 'an unreadable tree in a sparse directory is an error' '
 	rm broken/.git/objects/$(test_oid_to_path $tree) &&
 	test_must_fail git -C broken clean -n -d >out 2>err &&
 	test_grep "unable to read tree $tree" err &&
-	test_grep ! "Would remove" out
+	test_grep ! "Would remove" out &&
+	test_must_fail git -C broken status --porcelain=v1 >out 2>err &&
+	test_grep "unable to read tree $tree" err &&
+	test_must_be_empty out
+'
+
+test_expect_success 'ls-files -o does not expand the index' '
+	test_vfs_matches_full ls-files -o --exclude-standard
+'
+
+test_expect_success 'grep --untracked does not expand the index' '
+	test_vfs_matches_full grep --untracked -l . -- out
+'
+
+# Unlike "clean -n", "clean -f" deletes. It must keep each tracked file
+# inside a sparse directory.
+test_expect_success 'clean -f -d removes only untracked paths' '
+	test_when_finished "rm -rf repo-clean full-clean" &&
+	cp -R repo repo-clean &&
+	cp -R full full-clean &&
+	rm -f trace-vfs.txt &&
+	GIT_TRACE2_EVENT="$(pwd)/trace-vfs.txt" GIT_TRACE2_EVENT_NESTING=10 \
+		git -C repo-clean clean -f -d &&
+	ensure_not_expanded trace-vfs.txt &&
+	git -C full-clean -c sparse.expectFilesOutsideOfPatterns=true \
+		clean -f -d &&
+	(cd repo-clean && find out | sort) >actual &&
+	(cd full-clean && find out | sort) >expect &&
+	test_cmp expect actual
+'
+
+# The walk gives "git stash -u" each path that the index does not know
+# by name. It does not ask whether a sparse directory contains the path,
+# so tracked files inside "out/" end up in the untracked commit.
+test_expect_failure 'stash -u saves only untracked files' '
+	test_when_finished "rm -rf repo-stash full-stash" &&
+	cp -R repo repo-stash &&
+	cp -R full full-stash &&
+	git -C repo-stash stash -u &&
+	git -C full-stash -c sparse.expectFilesOutsideOfPatterns=true \
+		stash -u &&
+	git -C repo-stash ls-tree -r --name-only "stash@{0}^3" >actual &&
+	git -C full-stash ls-tree -r --name-only "stash@{0}^3" >expect &&
+	test_cmp expect actual
 '
 
 test_expect_success 'without a virtual file system, the walk still expands' '
