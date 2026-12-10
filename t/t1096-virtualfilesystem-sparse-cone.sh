@@ -221,4 +221,58 @@ test_expect_success 'without a virtual file system, cone mode is unchanged' '
 	test_must_be_empty actual
 '
 
+# Create repository "$1" with a virtual file system and a cone-mode
+# sparse index, in which "out/" is a sparse directory.
+create_collapsed_vfs_repo () {
+	create_cone_repo "$1" &&
+	enable_vfs "$1" &&
+	git -C "$1" config index.sparse true &&
+	git -C "$1" sparse-checkout reapply &&
+	git -C "$1" ls-files -t --sparse >actual &&
+	cat >expect <<-\EOF &&
+	H in/a
+	S out/
+	H r
+	EOF
+	test_cmp expect actual
+}
+
+# A command that turns the sparse index off for one run reads a
+# collapsed index. It must keep the files on disk, and the next write
+# with the opt-in collapses the index again.
+test_expect_success 'a one-off index.sparse=false keeps all files' '
+	create_collapsed_vfs_repo oneoff &&
+	git -C oneoff -c index.sparse=false \
+		status --porcelain --untracked-files=no >actual &&
+	test_must_be_empty actual &&
+	test_all_files_exist oneoff &&
+	git -C oneoff ls-files -t --sparse >actual &&
+	cat >expect <<-\EOF &&
+	H in/a
+	S out/f1
+	S out/f2
+	H r
+	EOF
+	test_cmp expect actual &&
+
+	git -C oneoff update-index --force-write-index &&
+	test_all_files_exist oneoff &&
+	git -C oneoff ls-files -t --sparse >actual &&
+	cat >expect <<-\EOF &&
+	H in/a
+	S out/
+	H r
+	EOF
+	test_cmp expect actual
+'
+
+# "git sparse-checkout clean" removes each directory that a sparse
+# directory entry covers. A virtual file system shows and owns these
+# directories, so the command must not remove them.
+test_expect_failure 'sparse-checkout clean keeps the projected files' '
+	create_collapsed_vfs_repo clean &&
+	test_might_fail git -C clean sparse-checkout clean -f &&
+	test_all_files_exist clean
+'
+
 test_done
