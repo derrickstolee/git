@@ -179,6 +179,134 @@ test_expect_success 'add and disable keep deleted files deleted' '
 	test_cmp expect actual
 '
 
+# Narrow the cone after a widen, while the virtual file system reports
+# a modified file in the directory that leaves the cone. The file keeps
+# its content, its entry stays without the skip-worktree bit, and its
+# directory does not collapse.
+test_expect_success 'narrow keeps a modified file' '
+	create_repo narrow-mod &&
+	enable_vfs narrow-mod &&
+	write_cone narrow-mod in out &&
+	git -C narrow-mod sparse-checkout reapply &&
+	echo changed >narrow-mod/out/f2 &&
+	echo out/f2 >>narrow-mod/.git/vfs-paths &&
+	snapshot_worktree narrow-mod before &&
+
+	write_cone narrow-mod in &&
+	git -C narrow-mod sparse-checkout reapply 2>err &&
+
+	test_must_be_empty err &&
+	snapshot_worktree narrow-mod after &&
+	test_cmp before after &&
+	git -C narrow-mod ls-files -t --sparse >actual &&
+	cat >expect <<-\EOF &&
+	H in/a
+	S out/f1
+	H out/f2
+	S out2/
+	H r
+	EOF
+	test_cmp expect actual &&
+	git -C narrow-mod status --porcelain --untracked-files=no >actual &&
+	echo " M out/f2" >expect &&
+	test_cmp expect actual
+'
+
+test_expect_success 'narrow with set keeps a deleted file deleted' '
+	create_repo narrow-del &&
+	enable_vfs narrow-del &&
+	git -C narrow-del sparse-checkout set in out &&
+	rm narrow-del/out/f1 &&
+	echo out/f1 >>narrow-del/.git/vfs-paths &&
+	snapshot_worktree narrow-del before &&
+
+	git -C narrow-del sparse-checkout set in &&
+
+	snapshot_worktree narrow-del after &&
+	test_cmp before after &&
+	git -C narrow-del ls-files -t --sparse >actual &&
+	cat >expect <<-\EOF &&
+	H in/a
+	H out/f1
+	S out/f2
+	S out2/
+	H r
+	EOF
+	test_cmp expect actual &&
+	git -C narrow-del status --porcelain --untracked-files=no >actual &&
+	echo " D out/f1" >expect &&
+	test_cmp expect actual
+'
+
+test_expect_success 'init does not change the working tree' '
+	create_repo init &&
+	enable_vfs init &&
+	rm init/out/f1 &&
+	echo changed >init/out2/deep/g2 &&
+	printf "out/f1\nout2/deep/g2\n" >>init/.git/vfs-paths &&
+	snapshot_worktree init before &&
+
+	git -C init sparse-checkout init --cone &&
+
+	snapshot_worktree init after &&
+	test_cmp before after
+'
+
+test_expect_success 'set --sparse-index keeps a deleted file deleted' '
+	create_repo set-sparse &&
+	enable_vfs set-sparse &&
+	rm set-sparse/out/f1 &&
+	echo out/f1 >>set-sparse/.git/vfs-paths &&
+	snapshot_worktree set-sparse before &&
+
+	git -C set-sparse sparse-checkout set --sparse-index in out &&
+
+	snapshot_worktree set-sparse after &&
+	test_cmp before after &&
+	git -C set-sparse status --porcelain --untracked-files=no >actual &&
+	echo " D out/f1" >expect &&
+	test_cmp expect actual
+'
+
+# These commands turn off the sparse index or cone mode before they call
+# update_sparsity(). The index still has sparse directories, but
+# update_sparsity() no longer changes only the index, so it checks out
+# the deleted file again.
+test_expect_failure 'set --no-sparse-index keeps a deleted file deleted' '
+	create_repo set-no-sparse &&
+	enable_vfs set-no-sparse &&
+	rm set-no-sparse/out/f1 &&
+	echo out/f1 >>set-no-sparse/.git/vfs-paths &&
+
+	git -C set-no-sparse sparse-checkout set --no-sparse-index in out &&
+
+	test_path_is_missing set-no-sparse/out/f1
+'
+
+test_expect_failure 'reapply --no-sparse-index keeps a deleted file deleted' '
+	create_repo reapply-no-sparse &&
+	enable_vfs reapply-no-sparse &&
+	rm reapply-no-sparse/out/f1 &&
+	echo out/f1 >>reapply-no-sparse/.git/vfs-paths &&
+
+	write_cone reapply-no-sparse in out &&
+	git -C reapply-no-sparse sparse-checkout reapply --no-sparse-index &&
+
+	test_path_is_missing reapply-no-sparse/out/f1
+'
+
+test_expect_failure 'set --no-cone keeps a deleted file deleted' '
+	create_repo set-no-cone &&
+	enable_vfs set-no-cone &&
+	rm set-no-cone/out/f1 &&
+	echo out/f1 >>set-no-cone/.git/vfs-paths &&
+
+	git -C set-no-cone sparse-checkout set --no-cone \
+		"/*" "!/*/" "/in/" "/out/" &&
+
+	test_path_is_missing set-no-cone/out/f1
+'
+
 test_expect_success 'without a virtual file system, widen checks out files' '
 	create_repo novfs &&
 	git -C novfs sparse-checkout reapply &&
